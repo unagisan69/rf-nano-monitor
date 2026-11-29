@@ -1,0 +1,10 @@
+[Unit]
+Description=Power the AIO V2 internal USB port (GPIO 23)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pinctrl set 23 op dh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

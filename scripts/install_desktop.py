@@ -19,7 +19,7 @@ def preserve(path):
         shutil.copy2(path, backup)
 
 
-def install(project, home, panel=False, port=None):
+def install(project, home, panel=False, port=None, auto_connect=False):
     project, home = Path(project).resolve(), Path(home)
     if not (project / 'monitor.py').is_file() or not (project / 'icon.svg').is_file():
         raise ValueError('Run the installer from a complete project checkout')
@@ -32,6 +32,8 @@ def install(project, home, panel=False, port=None):
     command = '/usr/bin/python3 ' + desktop_arg(project / 'monitor.py')
     if port:
         command += ' --port ' + desktop_arg(port)
+    elif auto_connect:
+        command += ' --auto-connect'
     launcher.write_text('\n'.join([
         '[Desktop Entry]', 'Type=Application', 'Name=RF-Nano Lab Monitor',
         'Comment=2.4 GHz channel activity and experiment recording',
@@ -61,10 +63,12 @@ def install(project, home, panel=False, port=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--panel', action='store_true', help='Also add the app to an existing wf-panel-pi panel')
-    parser.add_argument('--port', help='Optional serial port to connect automatically when opening the launcher')
+    connection = parser.add_mutually_exclusive_group()
+    connection.add_argument('--port', help='Optional serial port to connect automatically when opening the launcher')
+    connection.add_argument('--auto-connect', action='store_true', help='Discover the board and reconnect after USB changes')
     args = parser.parse_args()
     try:
-        launcher = install(Path(__file__).resolve().parents[1], Path.home(), args.panel, args.port)
+        launcher = install(Path(__file__).resolve().parents[1], Path.home(), args.panel, args.port, args.auto_connect)
     except (ValueError, OSError) as exc:
         parser.exit(1, str(exc) + '\n')
     print(f'Installed: {launcher}')

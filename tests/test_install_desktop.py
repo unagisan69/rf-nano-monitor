@@ -50,6 +50,14 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'No wf-panel-pi'):
                 install(project, root / 'home', panel=True)
 
+    def test_auto_discovery_launcher_has_no_fixed_usb_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = self.setup_project(root)
+            launcher = install(project, root / 'home', auto_connect=True)
+            self.assertIn(' --auto-connect', launcher.read_text())
+            self.assertNotIn('/dev/ttyUSB', launcher.read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

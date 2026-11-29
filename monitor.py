@@ -24,6 +24,11 @@ MUTED = "#9badbd"
 ACCENT = "#51d6b2"
 
 
+def discover_ports():
+    return sorted({p.device for p in list_ports.comports()
+                   if p.vid == 0x1A86 and p.pid == 0x7523})
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -118,7 +123,10 @@ class Reader(threading.Thread):
                 # Opening serial can reset the Nano; its periodic hello handles either case.
                 self.send("HELLO")
                 synchronized = False
+                handshake_deadline = time.monotonic() + 10
                 while not self.stop_event.is_set():
+                    if not synchronized and time.monotonic() > handshake_deadline:
+                        raise OSError("USB detected but RF-Nano firmware did not respond; check board power, cable and firmware.")
                     raw = conn.read_until(b"\n", size=1024)
                     if not raw:
                         continue
@@ -145,8 +153,11 @@ class Reader(threading.Thread):
 
 
 class Monitor:
-    def __init__(self, root, session_dir, auto_port=None):
+    def __init__(self, root, session_dir, auto_port=None, auto_connect=False):
         self.root, self.session_dir = root, Path(session_dir)
+        self.auto_connect = auto_connect
+        self.next_reconnect = 0
+        self.connection_error = None
         self.messages = queue.Queue(maxsize=256)
         self.reader = self.recording = None
         self.board = None
@@ -255,12 +266,27 @@ class Monitor:
             root.after(300, self.toggle_connection)
 
     def refresh(self):
-        ports = [p.device for p in list_ports.comports() if p.vid == 0x1A86 and p.pid == 0x7523]
+        ports = discover_ports()
         self.ports["values"] = ports
-        if ports and not self.port.get():
+        if len(ports) == 1 and not self.reader and not Path(self.port.get() or '/nonexistent').exists():
             self.port.set(ports[0])
 
-    def toggle_connection(self):
+    def try_auto_connect(self):
+        if not self.auto_connect or self.reader or time.monotonic() < self.next_reconnect:
+            return
+        self.next_reconnect = time.monotonic() + 3
+        ports = discover_ports()
+        self.ports["values"] = ports
+        if len(ports) != 1:
+            self.status.set("Waiting for RF-Nano USB device…" if not ports else
+                            "Multiple CH340 devices found — select the RF-Nano and click Connect.")
+            return
+        self.port.set(ports[0])
+        self.toggle_connection(automatic=True)
+
+    def toggle_connection(self, automatic=False):
+        if not automatic:
+            self.auto_connect = False
         if self.reader:
             self.disconnect()
             return
@@ -268,6 +294,7 @@ class Monitor:
             messagebox.showinfo("RF-Nano", "Select or enter the RF-Nano serial port.")
             return
         self.messages = queue.Queue(maxsize=256)
+        self.connection_error = None
         self.board = None
         self.last_scan = self.last_sequence = None
         self.test_active = False
@@ -397,8 +424,13 @@ class Monitor:
                     self.invalid += 1
                 elif kind in ("error", "connection"):
                     self.status.set(data.get("message", kind))
+                    if kind == "error":
+                        self.connection_error = data.get("message", kind)
                 elif kind == "disconnected":
                     self.disconnect()
+                    self.next_reconnect = time.monotonic() + 3
+                    if self.connection_error:
+                        self.status.set(self.connection_error)
                 if self.recording and kind in ("test_start", "tx", "test_end", "error", "hello"):
                     self.recording.event(kind, json.dumps(data, separators=(",", ":")))
         except queue.Empty:
@@ -417,6 +449,7 @@ class Monitor:
                 self.status.set("No recent scans — check USB connection and firmware.")
         ready = bool(self.board and self.board.get("radio_ok") and not self.test_active and time.monotonic() >= self.cooldown)
         self.tx_button["state"] = "normal" if ready else "disabled"
+        self.try_auto_connect()
         self.root.after(100, self.poll)
 
     def draw(self):
@@ -453,17 +486,21 @@ class Monitor:
         self.channel_info.set(f"{2400+i} MHz  •  {self.values[i]:.1f}% above-threshold observations")
 
     def close(self):
+        self.auto_connect = False
         self.disconnect()
         self.root.destroy()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", help="Connect to this serial port at startup")
+    connection = parser.add_mutually_exclusive_group()
+    connection.add_argument("--port", help="Connect to this serial port at startup")
+    connection.add_argument("--auto-connect", action="store_true",
+                            help="Discover one CH340 board and reconnect after USB changes")
     parser.add_argument("--session-dir", type=Path, default=Path.home()/"Documents/RF-Nano-Sessions")
     args = parser.parse_args()
     root = tk.Tk()
-    Monitor(root, args.session_dir, args.port)
+    Monitor(root, args.session_dir, args.port, args.auto_connect)
     root.mainloop()
 
 

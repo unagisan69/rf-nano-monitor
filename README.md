@@ -87,6 +87,7 @@ Run directly or connect automatically:
 ```sh
 /usr/bin/python3 monitor.py
 /usr/bin/python3 monitor.py --port /dev/ttyUSB0
+/usr/bin/python3 monitor.py --auto-connect
 ```
 
 CH340 devices (`1a86:7523`) are discovered automatically. Other port names can be
@@ -100,6 +101,29 @@ sudo usermod -aG dialout "$USER"
 On other Linux distributions, install Python 3, Tkinter and pyserial using your
 package manager. `requirements.txt` describes the Python dependency; Tkinter is
 an OS/Python-build dependency, not a PyPI package.
+
+### AIO V2 internal USB port
+
+The AIO V2 internal USB port is switched by **GPIO 23** and may be off after boot.
+The RF-Nano will not enumerate until that power rail is enabled. On a uConsole
+with this board, enable the supplied one-shot power service:
+
+```sh
+sudo install -m 644 scripts/aio-internal-usb.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now aio-internal-usb.service
+/usr/bin/python3 scripts/install_desktop.py --panel --auto-connect
+```
+
+This keeps the internal port powered after boot, including when the app is
+closed. The desktop app itself remains unprivileged. No firmware update is
+needed when moving the RF-Nano between USB ports.
+
+Auto-connect waits for a single matching CH340 board, then reconnects after a
+USB disconnect or device-number change. If several matching devices are present,
+it waits for manual selection. Clicking **Disconnect** disables automatic
+reconnection for that app session. Reconnecting never resumes a recording or
+starts a packet test automatically.
 
 ## Build and upload firmware
 
@@ -242,6 +266,10 @@ by Git. User recordings, board backups and local toolchains are also excluded.
 - **Self-test failure:** check V3 CE/CSN wiring, power and the MCU build variant.
 - **Malformed data:** use the supplied 9600-baud firmware and close competing
   serial clients. Startup fragments are ignored until a valid handshake.
+- **USB detected but firmware does not respond:** the CH340 bridge enumerated,
+  but the app received no compatible handshake within ten seconds. Check board
+  power, cable and firmware; compare the external port if the internal connection
+  is new. USB enumeration alone does not verify the AVR or radio is running.
 - **Low activity:** readings depend on a coarse threshold. Check antenna routing;
   a quiet chart alone does not prove that the radio is faulty.
 - **No delivery confirmation:** inspect the paired receiver's serial output;
