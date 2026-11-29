@@ -7,10 +7,18 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from monitor import Recording, validate_scan
+from monitor import Recording, validate_scan, validate_hello
 
 
 class DataContractTests(unittest.TestCase):
+    def test_self_test_requires_explicit_boolean_status(self):
+        for status in (True, False):
+            validate_hello({"schema": 1, "channels": 84, "radio_ok": status})
+        for fields in ({}, {"radio_ok": None}, {"radio_ok": 0}, {"radio_ok": "false"},
+                       {"radio_ok": True, "channels": 83}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                validate_hello({"schema": 1, "channels": 84, **fields})
+
     def test_accepts_zero_and_full_occupancy(self):
         data = {"seq": 1, "samples": 16, "hits": [0, 16] * 42}
         samples, hits = validate_scan(data)

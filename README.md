@@ -263,7 +263,11 @@ by Git. User recordings, board backups and local toolchains are also excluded.
 
 - **No port:** use a USB data cable, check `lsusb`, and refresh the selector.
   Multiple CH340 boards can share a generic USB ID.
-- **Self-test failure:** check V3 CE/CSN wiring, power and the MCU build variant.
+- **Self-test failure:** firmware 1.0.1 retries radio initialization every two
+  seconds after a failed startup check instead of remaining permanently idle.
+  A passing status still requires the SPI connection and channel register test.
+  Persistent failures require checking V3 CE/CSN wiring, power and the MCU build
+  variant. Hello telemetry includes `init_attempts` and `uptime_ms` for diagnosis.
 - **Malformed data:** use the supplied 9600-baud firmware and close competing
   serial clients. Startup fragments are ignored until a valid handshake.
 - **USB detected but firmware does not respond:** the CH340 bridge enumerated,

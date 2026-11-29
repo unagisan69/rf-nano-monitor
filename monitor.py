@@ -33,6 +33,13 @@ def utc():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def validate_hello(data):
+    """A missing status field is corrupt telemetry, not a failed self-test."""
+    if (data.get("schema") != 1 or data.get("channels") != CHANNELS
+            or type(data.get("radio_ok")) is not bool):
+        raise ValueError("Incomplete or unsupported radio self-test message")
+
+
 def validate_scan(data):
     """Reject malformed input rather than silently plotting invalid samples."""
     samples = data.get("samples")
@@ -134,7 +141,8 @@ class Reader(threading.Thread):
                         data = json.loads(raw.decode("ascii"))
                         if not isinstance(data, dict):
                             continue
-                        if data.get("type") == "hello" and data.get("schema") == 1:
+                        if data.get("type") == "hello":
+                            validate_hello(data)
                             synchronized = True
                         if not synchronized:
                             continue
@@ -392,7 +400,7 @@ class Monitor:
                         self.board = data
                         if not self.test_active:
                             self.status.set("Radio self-test PASS • passive monitoring" if data.get("radio_ok") else
-                                            "Radio self-test FAILED • check V3 board, CE/CSN wiring and power")
+                                            "Radio self-test failed • firmware retrying initialization; check board power")
                 elif kind == "scan":
                     samples, hits = validate_scan(data)
                     if not self.board or not self.board.get("radio_ok"):

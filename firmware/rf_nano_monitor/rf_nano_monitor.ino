@@ -26,14 +26,20 @@ uint32_t cooldownUntil = 0;
 uint8_t remaining = 0;
 uint8_t packetNumber = 0;
 bool healthy = false;
+uint32_t lastInit = 0;
+uint32_t initAttempts = 0;
 char command[32];
 uint8_t commandLength = 0;
 
 void hello() {
-  telemetry.print(F("{\"type\":\"hello\",\"schema\":1,\"firmware\":\"1.0.0\",\"radio_ok\":"));
+  telemetry.print(F("{\"type\":\"hello\",\"schema\":1,\"firmware\":\"1.0.1\",\"radio_ok\":"));
   telemetry.print(healthy ? F("true") : F("false"));
   telemetry.print(F(",\"plus_variant\":"));
   telemetry.print(healthy && radio.isPVariant() ? F("true") : F("false"));
+  telemetry.print(F(",\"init_attempts\":"));
+  telemetry.print(initAttempts);
+  telemetry.print(F(",\"uptime_ms\":"));
+  telemetry.print(millis());
   telemetry.print(F(",\"ce\":7,\"csn\":8,\"first_mhz\":2400,\"channels\":84,\"samples\":16,\"threshold_dbm\":-64,\"mode\":\""));
   telemetry.print(remaining ? F("packet_test") : F("passive"));
   telemetry.println(F("\"}"));
@@ -49,6 +55,18 @@ void configureMonitor() {
   radio.disableCRC();
   radio.flush_tx();
   radio.flush_rx();
+}
+
+void initializeRadio() {
+  lastInit = millis();
+  ++initAttempts;
+  healthy = radio.begin() && radio.isChipConnected();
+  if (healthy) {
+    radio.stopConstCarrier();
+    configureMonitor();
+    radio.setChannel(37);
+    healthy = radio.getChannel() == 37;
+  }
 }
 
 void acceptCommand() {
@@ -117,20 +135,19 @@ void sendTestPacket() {
 void setup() {
   Serial.begin(9600);
   delay(200);
-  healthy = radio.begin() && radio.isChipConnected();
-  if (healthy) {
-    radio.stopConstCarrier(); // Clear any carrier state left by previous firmware.
-    configureMonitor();
-    radio.setChannel(37);
-    healthy = radio.getChannel() == 37;
-  }
+  initializeRadio();
   hello();
 }
 
 void loop() {
   serviceSerial();
   if (millis() - lastHello > 5000UL) hello();
-  if (!healthy) { delay(100); return; }
+  if (!healthy) {
+    // A transient startup failure must not latch the monitor off forever.
+    if (millis() - lastInit >= 2000UL) { initializeRadio(); hello(); }
+    delay(100);
+    return;
+  }
   if (remaining) { sendTestPacket(); delay(2); return; }
   memset(hits, 0, sizeof(hits));
   for (uint8_t pass = 0; pass < SAMPLES; ++pass) {
