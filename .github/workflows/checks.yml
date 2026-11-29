@@ -1,0 +1,35 @@
+name: Checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-serial
+      - name: Unit tests
+        run: /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Syntax check
+        run: /usr/bin/python3 -m compileall -q monitor.py avr_readback.py scripts tests
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: '1.6.0'
+      - name: Install pinned toolchain and radio library
+        run: |
+          arduino-cli core update-index --additional-urls https://mcudude.github.io/MiniCore/package_MCUdude_MiniCore_index.json
+          arduino-cli core install MiniCore:avr@3.1.3 --additional-urls https://mcudude.github.io/MiniCore/package_MCUdude_MiniCore_index.json
+          arduino-cli lib install 'RF24@1.6.2'
+      - name: Compile both sketches
+        run: |
+          arduino-cli compile --fqbn MiniCore:avr:328:variant=modelP,clock=16MHz_external,bootloader=uart0 firmware/rf_nano_monitor
+          arduino-cli compile --fqbn MiniCore:avr:328:variant=modelP,clock=16MHz_external,bootloader=uart0 firmware/paired_receiver

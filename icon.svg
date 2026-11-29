@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+ <rect x="4" y="4" width="120" height="120" rx="24" fill="#19232e"/>
+ <path d="M20 83h88" stroke="#516477" stroke-width="3"/>
+ <path d="M26 79V61m13 18V42m13 37V52m13 27V26m13 53V46m13 33V59m13 20V36" stroke="#51d6b2" stroke-width="8" stroke-linecap="round"/>
+ <text x="64" y="109" font-family="sans-serif" font-size="20" font-weight="bold" text-anchor="middle" fill="#e3edf5">RF NANO</text>
+</svg>
