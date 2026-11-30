@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""RF-Nano V3 channel activity monitor and bounded, addressed packet test."""
+"""Scanner Darkly: passive RF observation and authorized lab testing."""
 import argparse
 import csv
 from datetime import datetime, timezone
@@ -15,6 +15,8 @@ from tkinter import ttk, messagebox
 
 import serial
 from serial.tools import list_ports
+from behavior import wifi_alert, ble_alert, subghz_alert, pwnagotchi_sweep, LiveWifi
+from monitor_mode import wifi_devices, bluetooth_devices, rtl_snapshot
 
 CHANNELS = 84
 BG = "#11171e"
@@ -167,6 +169,7 @@ class Monitor:
         self.next_reconnect = 0
         self.connection_error = None
         self.messages = queue.Queue(maxsize=256)
+        self.source_messages = queue.Queue(maxsize=4)
         self.reader = self.recording = None
         self.board = None
         self.last_scan = None
@@ -178,7 +181,7 @@ class Monitor:
         self.test_started = 0
         self.cooldown = 0
         self.last_folder = None
-        root.title("RF-Nano Lab Monitor")
+        root.title("Scanner Darkly")
         root.geometry("1040x650")
         root.minsize(760, 460)
         root.configure(bg=BG)
@@ -196,7 +199,7 @@ class Monitor:
         style.configure("TCombobox", fieldbackground=PANEL)
         top = ttk.Frame(root, padding=(14, 10))
         top.pack(fill="x")
-        ttk.Label(top, text="RF-Nano  /  Lab Monitor", font=("Sans", 17, "bold")).pack(side="left")
+        ttk.Label(top, text="Scanner Darkly  /  RF monitor", font=("Sans", 17, "bold")).pack(side="left")
         ttk.Label(top, text="2.4 GHz • V3.0", foreground=ACCENT).pack(side="right")
         bar = ttk.Frame(root, padding=(14, 0, 14, 8))
         bar.pack(fill="x")
@@ -210,7 +213,8 @@ class Monitor:
         ttk.Label(root, textvariable=self.status, foreground=ACCENT, padding=(14, 0, 14, 6)).pack(fill="x")
         notebook = ttk.Notebook(root)
         notebook.pack(fill="both", expand=True, padx=12)
-        monitor, sessions, packet = (ttk.Frame(notebook, padding=10) for _ in range(3))
+        monitor, sources, sessions, packet = (ttk.Frame(notebook, padding=10) for _ in range(4))
+        notebook.add(sources, text="Nearby devices")
         notebook.add(monitor, text="Channel activity")
         notebook.add(sessions, text="Session recorder")
         notebook.add(packet, text="Packet test")
@@ -229,6 +233,36 @@ class Monitor:
         self.heatmap.pack(fill="x", pady=(5, 0))
         ttk.Label(monitor, text="Recent scans, newest at bottom. Sampling is sequential and cannot identify devices or protocols.",
                   foreground=MUTED, wraplength=920).pack(anchor="w", pady=4)
+        ttk.Label(sources, text="Passive nearby-device overview", font=("Sans", 12, "bold")).pack(anchor="w")
+        ttk.Label(sources, text="Evidence comes from local interfaces only. Candidate labels are not proof of identity.",
+                  foreground=MUTED, wraplength=900).pack(anchor="w", pady=(3, 10))
+        self.source_status = tk.StringVar(value="Sampling behavior alerts and radio activity…")
+        ttk.Label(sources, textvariable=self.source_status, foreground=ACCENT, wraplength=900).pack(anchor="w")
+        self.source_progress = ttk.Progressbar(sources, mode="indeterminate", length=140)
+        self.source_progress.pack(anchor="w", pady=4)
+        self.source_nrf = tk.StringVar(value="nRF24: waiting for telemetry")
+        ttk.Label(sources, textvariable=self.source_nrf).pack(anchor="w")
+        self.ble_access_status = tk.StringVar(value="")
+        self.ble_access_result = queue.Queue()
+        self.live_wifi = None
+        self.live_wifi_status = tk.StringVar(value="Continuous Wi-Fi capture stopped")
+        self.live_wifi_button = ttk.Button(sources, text="Start continuous Wi-Fi monitoring",
+                                            command=self.toggle_live_wifi)
+        self.live_wifi_button.pack(anchor="w", pady=4)
+        ttk.Label(sources, textvariable=self.live_wifi_status, wraplength=850).pack(anchor="w")
+        self.ble_access_button = ttk.Button(sources, text="Authorize 6-second BLE sample",
+                                           command=self.authorize_ble)
+        self.ble_access_button.pack(anchor="w", pady=4)
+        self.wifi_access_button = ttk.Button(sources, text="Authorize 4-second Wi-Fi sample",
+                                            command=lambda: self.authorize_ble(wifi_alert))
+        self.wifi_access_button.pack(anchor="w", pady=4)
+        self.sweep_button = ttk.Button(sources, text="Sweep for Pwnagotchi beacons",
+                                       command=lambda: self.authorize_ble(pwnagotchi_sweep))
+        self.sweep_button.pack(anchor="w", pady=4)
+        ttk.Label(sources, textvariable=self.ble_access_status, wraplength=850).pack(anchor="w")
+        self.source_text = tk.Text(sources, height=20, bg=PANEL, fg=FG, insertbackground=FG,
+                                   wrap="word", relief="flat", state="disabled")
+        self.source_text.pack(fill="both", expand=True, pady=(8, 0))
         ttk.Label(sessions, text="Record measurements and observations", font=("Sans", 12, "bold")).pack(anchor="w")
         ttk.Label(sessions, text="Device, transport, setup and test notes:").pack(anchor="w", pady=(12, 4))
         self.notes = tk.Text(sessions, height=4, bg=PANEL, fg=FG, insertbackground=FG, wrap="word", relief="flat")
@@ -269,6 +303,7 @@ class Monitor:
         self.refresh()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
+        root.after(1200, self.refresh_sources)
         if auto_port:
             self.port.set(auto_port)
             root.after(300, self.toggle_connection)
@@ -387,8 +422,109 @@ class Monitor:
         self.session_dir.mkdir(parents=True, exist_ok=True)
         subprocess.Popen(["xdg-open", str(self.session_dir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def refresh_sources(self):
+        self.source_status.set("Sampling Wi-Fi, Bluetooth and sub-GHz activity…")
+        self.source_progress.start(80)
+        def collect():
+            try:
+                wifi = wifi_devices()
+                bt = bluetooth_devices()
+                peak = rtl_snapshot()
+                alerts = [wifi_alert(), ble_alert(), subghz_alert()]
+                self.source_messages.put((wifi, bt, peak, alerts))
+            except OSError as exc:
+                self.source_messages.put(([], [], None, [str(exc)]))
+        threading.Thread(target=collect, daemon=True).start()
+
+    def authorize_ble(self, capture=ble_alert):
+        if not self.live_wifi:
+            self.live_wifi_button.state(["disabled"])
+        self.ble_access_button.state(["disabled"])
+        self.wifi_access_button.state(["disabled"])
+        self.sweep_button.state(["disabled"])
+        self.ble_access_status.set("Waiting for authorization and sampling radio traffic…")
+
+        def collect():
+            try:
+                self.ble_access_result.put(capture(elevated=True))
+            except OSError as exc:
+                self.ble_access_result.put(str(exc))
+
+        threading.Thread(target=collect, daemon=True).start()
+        self.root.after(200, self.poll_ble_access)
+
+    def toggle_live_wifi(self):
+        if self.live_wifi:
+            self.live_wifi.stop()
+            self.live_wifi_button.state(["disabled"])
+            return
+        try:
+            self.live_wifi = LiveWifi()
+        except OSError as exc:
+            self.live_wifi_status.set(str(exc))
+            return
+        self.sweep_button.state(["disabled"])
+        self.live_wifi_button.configure(text="Stop continuous Wi-Fi monitoring")
+        threading.Thread(target=self.live_wifi.read, daemon=True).start()
+        self.poll_live_wifi()
+
+    def poll_live_wifi(self):
+        self.live_wifi_status.set(self.live_wifi.status())
+        if self.live_wifi.process.poll() is None:
+            self.root.after(500, self.poll_live_wifi)
+            return
+        self.live_wifi.stop()
+        self.live_wifi = None
+        self.live_wifi_button.configure(text="Start continuous Wi-Fi monitoring")
+        self.live_wifi_button.state(["!disabled"])
+        self.sweep_button.state(["!disabled"])
+
+    def poll_ble_access(self):
+        try:
+            result = self.ble_access_result.get_nowait()
+        except queue.Empty:
+            self.root.after(200, self.poll_ble_access)
+            return
+        self.ble_access_status.set(result)
+        self.ble_access_button.state(["!disabled"])
+        self.wifi_access_button.state(["!disabled"])
+        if not self.live_wifi:
+            self.sweep_button.state(["!disabled"])
+            self.live_wifi_button.state(["!disabled"])
+
+    def render_sources(self, wifi, bt, peak, alerts):
+        lines = ["Behavior samples", *alerts, "",
+                 "nRF24: live activity is shown on the Channel activity tab.",
+                 "RTL-SDR (433 MHz): {}".format("peak {:.1f} dB".format(peak) if peak is not None else "no sample"),
+                 "", "Wi-Fi:"]
+        for row in wifi[:12]:
+            lines.append("  {ssid} — {signal}% — channel {channel}".format(**row))
+        lines.append("\nBluetooth (known devices):")
+        lines.extend("  " + line for line in bt[:12])
+        combined = " ".join([row["ssid"] for row in wifi] + bt).lower()
+        candidates = []
+        if "pwnagotchi" in combined:
+            candidates.append("Pwnagotchi candidate")
+        if "flipper" in combined:
+            candidates.append("Flipper Zero candidate")
+        if "m5" in combined or "m5stack" in combined:
+            candidates.append("M5Stack candidate")
+        lines.append("\nPotential devices:")
+        lines.extend("  - " + item for item in (candidates or ["No known candidate signature observed"]))
+        self.source_text.configure(state="normal")
+        self.source_text.delete("1.0", "end")
+        self.source_text.insert("1.0", "\n".join(lines))
+        self.source_text.configure(state="disabled")
+        self.source_progress.stop()
+        self.source_status.set(f"Last sample finished at {datetime.now():%H:%M:%S} · repeating automatically")
+
     def poll(self):
         try:
+            try:
+                self.render_sources(*self.source_messages.get_nowait())
+                self.root.after(1000, self.refresh_sources)
+            except queue.Empty:
+                pass
             for _ in range(100):
                 data = self.messages.get_nowait()
                 kind = data.get("type")
@@ -452,9 +588,16 @@ class Monitor:
             self.status.set("Packet test status timed out; reconnect to verify board state.")
         if self.last_scan:
             age = time.monotonic() - self.last_scan
+            if hasattr(self, "source_nrf"):
+                self.source_nrf.set(
+                    f"nRF24: {sum(value > 0 for value in self.values)}/{CHANNELS} active channels"
+                    f" · peak {max(self.values):.0f}% · sample {age:.1f}s ago"
+                    if self.reader and age <= 8 else "nRF24: no recent telemetry")
             self.stats.set(f"{self.count} scans • 16 samples/channel • latest {age:.1f}s ago • invalid messages: {self.invalid}")
             if age > 8 and not self.test_active and self.reader:
                 self.status.set("No recent scans — check USB connection and firmware.")
+        elif hasattr(self, "source_nrf"):
+            self.source_nrf.set("nRF24: waiting for telemetry")
         ready = bool(self.board and self.board.get("radio_ok") and not self.test_active and time.monotonic() >= self.cooldown)
         self.tx_button["state"] = "normal" if ready else "disabled"
         self.try_auto_connect()
@@ -494,6 +637,8 @@ class Monitor:
         self.channel_info.set(f"{2400+i} MHz  •  {self.values[i]:.1f}% above-threshold observations")
 
     def close(self):
+        if self.live_wifi:
+            self.live_wifi.stop()
         self.auto_connect = False
         self.disconnect()
         self.root.destroy()

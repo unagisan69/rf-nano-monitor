@@ -14,7 +14,7 @@ def desktop_arg(value):
 
 
 def preserve(path):
-    backup = Path(str(path) + '.before-rf-nano-monitor')
+    backup = Path(str(path) + '.before-scanner-darkly')
     if path.exists() and not backup.exists():
         shutil.copy2(path, backup)
 
@@ -26,7 +26,7 @@ def install(project, home, panel=False, port=None, auto_connect=False):
     panel_file = home / '.config/wf-panel-pi/wf-panel-pi.ini'
     if panel and not panel_file.is_file():
         raise ValueError('No wf-panel-pi configuration found; install without --panel and pin through your desktop UI')
-    launcher = home / '.local/share/applications/rf-nano-monitor.desktop'
+    launcher = home / '.local/share/applications/scanner-darkly.desktop'
     launcher.parent.mkdir(parents=True, exist_ok=True)
     preserve(launcher)
     command = '/usr/bin/python3 ' + desktop_arg(project / 'monitor.py')
@@ -35,10 +35,10 @@ def install(project, home, panel=False, port=None, auto_connect=False):
     elif auto_connect:
         command += ' --auto-connect'
     launcher.write_text('\n'.join([
-        '[Desktop Entry]', 'Type=Application', 'Name=RF-Nano Lab Monitor',
-        'Comment=2.4 GHz channel activity and experiment recording',
+        '[Desktop Entry]', 'Type=Application', 'Name=Scanner Darkly',
+        'Comment=Passive nearby-device and RF activity monitor',
         'Exec=' + command, 'Icon=' + str(project / 'icon.svg'),
-        'Terminal=false', 'Categories=Utility;Science;', 'Keywords=NRF24;RF;Radio;Monitor;', '',
+        'Terminal=false', 'Categories=Utility;Science;', 'Keywords=NRF24;WiFi;Bluetooth;SDR;Radio;Monitor;', '',
     ]))
     if panel:
         lines = panel_file.read_text().splitlines()
@@ -49,12 +49,12 @@ def install(project, home, panel=False, port=None, auto_connect=False):
         for i in range(start + 1, end):
             if lines[i].strip().startswith('launchers='):
                 entries = lines[i].split('=', 1)[1].split()
-                if 'rf-nano-monitor' not in entries:
-                    entries.append('rf-nano-monitor')
+                if 'scanner-darkly' not in entries:
+                    entries.append('scanner-darkly')
                 lines[i] = 'launchers=' + ' '.join(entries)
                 break
         else:
-            lines.insert(end, 'launchers=rf-nano-monitor')
+            lines.insert(end, 'launchers=scanner-darkly')
         preserve(panel_file)
         panel_file.write_text('\n'.join(lines) + '\n')
     return launcher

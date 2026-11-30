@@ -1,10 +1,35 @@
-# RF-Nano Lab Monitor
+# Scanner Darkly
 
-A lightweight desktop app that turns an **RF-Nano V3.0** into a USB-connected
-2.4 GHz channel-activity monitor and experiment logger. Built for the ClockworkPi
-uConsole; the Python interface can also run on Linux desktops with Tkinter.
+A passive, evidence-driven nearby-device observation tool for the ClockworkPi
+uConsole. The first hardware backend is the existing **RF-Nano V3.0** USB
+2.4 GHz channel-activity monitor and experiment logger; later backends will add
+the uConsole's Wi-Fi/Bluetooth and AIO V2 radios.
 
 ![RF-Nano Lab Monitor on a uConsole](docs/screenshot.png)
+
+## Current scope
+
+### uConsole handoff
+
+The GUI opens on Nearby Devices. Use `python3 monitor.py --auto-connect` to
+launch it or `python3 scripts/install_desktop.py --panel --auto-connect` to pin
+it to an existing wf-panel-pi panel. The terminal monitor is `monitor_mode.py`.
+
+Continuous Wi-Fi monitoring uses a polkit-authorized TShark process and
+expects the tested USB adapter on `wlan1` in monitor mode. The current adapter
+guard and channel sweep are specific to the development uConsole. Continuous
+capture follows one tuned channel. BLE and RTL-SDR still use short samples.
+Matching PwnGrid beacons are shown as candidates. Live captures confirmed
+disconnect-frame bursts, and no matching PwnGrid beacon was observed.
+
+The next implementation priorities are portable monitor-interface selection,
+continuous multi-radio collection, and validation against labeled captures.
+
+Scanner Darkly reports observations and candidate signatures. A channel hit,
+advertisement, or name match is not by itself proof of a device identity. Device
+labels should carry evidence, confidence, and the raw observation used to reach
+them. Active attacks, credential capture, impersonation, and disruptive
+transmissions are outside the project scope.
 
 ## Features
 

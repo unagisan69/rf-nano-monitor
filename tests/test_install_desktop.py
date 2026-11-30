@@ -38,10 +38,10 @@ class LauncherTests(unittest.TestCase):
             install(project, home, panel=True)
             install(project, home, panel=True)
             content = panel.read_text()
-            self.assertEqual(content.count('rf-nano-monitor'), 1)
-            self.assertIn('launchers=browser intercept rf-nano-monitor', content)
+            self.assertEqual(content.count('scanner-darkly'), 1)
+            self.assertIn('launchers=browser intercept scanner-darkly', content)
             self.assertIn('[dock]\nlaunchers=separate', content)
-            self.assertEqual(Path(str(panel) + '.before-rf-nano-monitor').read_text(), original)
+            self.assertEqual(Path(str(panel) + '.before-scanner-darkly').read_text(), original)
 
     def test_missing_panel_gives_clear_error(self):
         with tempfile.TemporaryDirectory() as temp:
